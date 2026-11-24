@@ -573,3 +573,136 @@ theorem ruleUpdateSignalBoundsSound {pc : pConfig}
   have h' := evalIntToEval ρ _ _ _ h2 h' h''
   rw [h1]
   exact h'
+
+def ruleDomainPropagationParametric {pc : pConfig}
+    (g : Cstr pc) (b : ZMod pc.p) : Option (Cstr pc) :=
+  match g with
+  | .eq (.var x) (.const a) =>
+    if a ≠ b then
+      some (.ne (.var x) (.const b))
+    else
+      none
+  | _ => none
+
+theorem ruleDomainPropagationParametricSound {pc : pConfig}
+    (ρ : Nat → ZMod pc.p)
+    (g c : Cstr pc) (b : ZMod pc.p)
+    (h1 : g.holds ρ) (h2 : ruleDomainPropagationParametric g b = some c) :
+    c.holds ρ := by
+  unfold ruleDomainPropagationParametric at h2
+  split at h2 <;> try contradiction
+  simp only [Cstr.holds, Expr.eval] at h1 h2 ⊢
+  simp only [ne_eq, ite_not, Option.ite_none_left_eq_some, Option.some.injEq] at h2
+  rcases h2 with ⟨h2, h3⟩
+  rw[← h3]
+  simp only [ne_eq]
+  simp only [Expr.eval]
+  apply add_neg_eq_zero.mp at h1
+  rw[h1]
+  by_contra
+  apply add_neg_eq_zero.mp at this
+  contradiction
+
+def powExpr {pc : pConfig} (x : Nat) : Nat → Expr pc
+  | 0 => .const 1
+  | k + 1 =>
+    if k = 0 then
+      .var x
+    else
+      .mul (powExpr x k) (.var x)
+
+def expBounds (l u : Int) (k : Nat) : Int × Int :=
+  if k = 0 then
+    (1, 1)
+  else if k % 2 = 1 then
+    (l^k, u^k)
+  else if u < 0 then
+    (u^k, l^k)
+  else if l < 0 then
+    (0, max (l^k) (u^k))
+  else
+    (l^k, u^k)
+
+def ruleExpParametric {pc : pConfig}
+    (g : Clause pc) (k : Nat) : Option (Clause pc) :=
+  match g with
+  | .cstr (.range (.var x) l u) =>
+    let b := expBounds l u k
+    some (.cstr (.range (powExpr x k) b.1 b.2))
+  | _ => none
+
+theorem powExprSound {pc : pConfig}
+    (ρ : Nat → ZMod pc.p)
+    (x k : Nat) :
+    (powExpr x k).evalInt ρ =
+      (toSigned (ρ x))^k := by
+  induction k with
+  | zero =>
+    have hp : 2 ≤ pc.p := pc.p_prime.two_le
+    have hm : 1 < pc.midpoint := by
+      rw [pc.midpoint_ok]
+      omega
+    have hv : (1 : ZMod pc.p).val = 1 :=
+      ZMod.val_one'' (by omega)
+    simp [powExpr, Expr.evalInt, toSigned, hv, hm]
+  | succ k ih =>
+    by_cases hk : k = 0
+    · subst k
+      simp [powExpr, Expr.evalInt]
+    · simp only [powExpr, ite_eq_right hk, Expr.evalInt,
+        ih, pow_succ]
+
+theorem expBoundsSound
+    (l u z : Int) (k : Nat)
+    (h : l ≤ z ∧ z ≤ u) :
+    (expBounds l u k).1 ≤ z^k ∧
+    z^k ≤ (expBounds l u k).2 := by
+  rcases h with ⟨hl, hu⟩
+  unfold expBounds
+  split_ifs
+  · simp_all
+  · have hk : Odd k := Nat.odd_iff.mpr (by omega)
+    exact ⟨(hk.pow_le_pow).mpr hl,
+           (hk.pow_le_pow).mpr hu⟩
+  · have hk : Even k := Nat.even_iff.mpr (by omega)
+    constructor
+    · calc
+        u^k = (-u)^k := (hk.neg_pow u).symm
+        _ ≤ (-z)^k :=
+          pow_le_pow_left₀ (by omega) (by omega) k
+        _ = z^k := hk.neg_pow z
+    · calc
+        z^k = (-z)^k := (hk.neg_pow z).symm
+        _ ≤ (-l)^k :=
+          pow_le_pow_left₀ (by omega) (by omega) k
+        _ = l^k := hk.neg_pow l
+  · have hk : Even k := Nat.even_iff.mpr (by omega)
+    constructor
+    · exact hk.pow_nonneg _
+    · by_cases hz : z < 0
+      · apply le_max_of_le_left
+        calc
+          z^k = (-z)^k := (hk.neg_pow z).symm
+          _ ≤ (-l)^k :=
+            pow_le_pow_left₀ (by omega) (by omega) k
+          _ = l^k := hk.neg_pow l
+      · apply le_max_of_le_right
+        exact pow_le_pow_left₀ (by omega) hu k
+  · exact ⟨pow_le_pow_left₀ (by omega) hl k,
+           pow_le_pow_left₀ (by omega) hu k⟩
+
+theorem ruleExpParametricSound {pc : pConfig}
+    (ρ : Nat → ZMod pc.p)
+    (g c : Clause pc) (k : Nat)
+    (h1 : g.holds ρ) (h2 : ruleExpParametric g k = some c) :
+    c.holds ρ := by
+    unfold ruleExpParametric at h2
+    split at h2 <;> try contradiction
+    injection h2
+    rename_i g x l u h2
+    have h' := powExprSound ρ x k
+    subst c
+    simp only [Clause.holds, Cstr.holds, Expr.evalInt] at h1 ⊢
+    rw[h']
+    have h'' := expBoundsSound l u (toSigned (ρ x)) k h1
+    exact h''
