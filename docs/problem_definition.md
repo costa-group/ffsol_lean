@@ -135,48 +135,37 @@ This rule is parametrized by k
   ------------------  (k even, 0<=l)
      l^k<=x^k<=u^k
 
-## R13
-	
-  TBD
+## Mult (R13)
 
-  - Mult rule: in case we have two expressions E1, E2 such that min1 <= E1 <= max1 and min2 <= E2 <= max2 then:
-              * Case min1, min2 positive:
-                            min1 * min2 <= E1 * E2 <= max1 * max2
-              * Case max1, max2 negative:
-                            max1 * max2 <= E1 * E2 <= min1 * min2
-              * General case:
-                            new_min = min{min1 * min2, min1 * max2, max1 * min2, max1 * max2}
-                            new_max = max{min1 * min2, min1 * max2, max1 * min2, max1 * max2}
-                            new_min <= E1 * E2 <= new_max
-                 
+  l1<=E1<=u1    l2<=E2<=u2
+  -----------------------
+      l<=E1*E2<=u
 
-## R14
+  where:
+    l = min{l1*l2, l1*u2, u1*l2, u1*u2}
+    u = max{l1*l2, l1*u2, u1*l2, u1*u2}
 
-  TBD
-  
-  - Sum rule: in case we have two expressions E1, E2 such that min1 <= E1 <= max1 and min2 <= E2 <= max2 then:
-              min1 + min2 <= E1 + E2 <= max1 + max2
+## Sum (R14)
 
+  l1<=E1<=u1    l2<=E2<=u2
+  -----------------------
+   l1+l2<=E1+E2<=u1+u2
 
-## R15
+## Known roots (R15)
 
-   TBD
+  P(x)=0    P(x)=(x-v1)*...*(x-vn)
+  --------------------------------
+            l<=x<=u
 
-   The inference rule related to roots -- see discussion in the
-   problems section below.
-   
-      p(x)=0, p(x)=(x-v1) * ... * (x-vn)
-    ----------------------------------
-    min{v1, ..., vn} <= x <= max{v1, ..., vn}
-  
-## R16
+  where:
+    l = min{signed(v1), ..., signed(vn)}
+    u = max{signed(v1), ..., signed(vn)}
 
-   TBD
-   
-RULES FOR UPDATING SIGNAL BOUNDS
+## Update signal bounds (R16)
 
-   - If we have a constraint of the form x - E = 0 and -p/2 < min <= E <= max < P/2 then we can infer that min <= x <= max 
-   
+  x-E=0    l<=E<=u
+  ----------------  (midpoint-p <= l, u <= midpoint-1)
+      l<=x<=u   
 
 # The problem:
 
