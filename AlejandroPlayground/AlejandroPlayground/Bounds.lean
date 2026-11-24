@@ -262,3 +262,314 @@ theorem ruleExpSound {pc : pConfig} (ρ : Nat → ZMod pc.p)
     · rename_i h1
       exact pow_le_pow_left₀ (not_lt.mp h1) hl _
     · exact pow_le_pow_left₀ (by omega) hu k
+
+def getRoots {pc : pConfig} :
+    Expr pc → Option (Nat × List (ZMod pc.p))
+  | .add (.var x) (.neg (.const v)) =>
+    some (x, [v]) -- Caso base: x - v = 0
+  | .mul e1 e2 => do
+    let (x, vs) ← getRoots e1
+    let (y, ws) ← getRoots e2
+    if x = y then -- Ya comprobamos aquí que es la misma variable
+      some (x, vs ++ ws)
+    else
+      none
+  | _ => none
+
+def ruleKnownRoots {pc : pConfig} (g1 g2 c : Cstr pc) : Bool :=
+  match g1, g2, c with
+  | .eqz e, .eqz (.add e' (.neg f)), .range (.var y) l u =>
+    match getRoots f with
+    | some (x, v :: vs) =>
+      let s := toSigned v
+      let ss := vs.map (toSigned)
+      e = e' && x = y &&
+      l = ss.foldl min s &&
+      u = ss.foldl max s
+    | _ => false
+  | _, _, _ => false
+
+-- Si la evaluación de la expresión es cero,
+-- entonces el valor de la variable está en la lista de raíces
+theorem getRootsSound {pc : pConfig}
+    (ρ : Nat → ZMod pc.p)
+    (e : Expr pc) (x : Nat)
+    (roots : List (ZMod pc.p))
+    (h : getRoots e = some (x, roots)) :
+    e.eval ρ = 0 → ρ x ∈ roots := by
+  intro h'
+  induction e generalizing x roots <;> unfold getRoots at h
+  · contradiction
+  · contradiction
+  · split at h
+    · injection h
+      rename_i ih1 ih2 x'' x' v heq h1
+      injection h1
+      subst x roots
+      rw[heq] at h'
+      simp only [Expr.eval] at h'
+      apply add_neg_eq_zero.mp at h'
+      rw [h']
+      exact List.mem_singleton_self _
+    · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.ite_none_right_eq_some,
+      Option.some.injEq, Prod.mk.injEq, Prod.exists, ↓existsAndEq,
+      true_and, exists_and_left] at h
+      rcases h with ⟨⟨a, vs⟩, h1, ⟨b, ws⟩, h2, h3⟩
+      · subst roots
+        rw [List.append_nil]
+        contradiction
+      · contradiction
+      · contradiction
+      · contradiction
+    · contradiction
+  · contradiction
+  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff,
+     Option.ite_none_right_eq_some,
+     Option.some.injEq, Prod.mk.injEq, Prod.exists, ↓existsAndEq,
+     true_and, exists_and_left] at h
+    rcases h with ⟨⟨a, vs⟩, h1, ⟨b, ws⟩, h2, h3⟩
+    · rename_i e1 e2 ih1 ih2
+      simp only [Expr.eval] at h'
+      rcases mul_eq_zero.mp h' with he1 | he2
+      · have hh := ih1 x [] h1 he1
+        simp only [List.not_mem_nil] at hh
+      · have hh := ih2 x [] h2 he2
+        simp only [List.not_mem_nil] at hh
+    · rename_i e1 e2 ih1 ih2 head tail
+      apply ih2
+      · rw [List.nil_append] at h3
+        rwa [h3] at h2
+      · simp only [Expr.eval] at h'
+        rcases mul_eq_zero.mp h' with he1 | he2
+        · have hh := ih1 x [] h1 he1
+          simp only [List.not_mem_nil] at hh
+        · exact he2
+    · rename_i e1 e2 ih1 ih2 head tail
+      apply ih1
+      · rw [List.append_nil] at h3
+        rwa [h3] at h1
+      · simp only [Expr.eval] at h'
+        rcases mul_eq_zero.mp h' with he1 | he2
+        · exact he1
+        · have hh := ih2 x [] h2 he2
+          simp only [List.not_mem_nil] at hh
+    · rename_i e1 e2 ih1 ih2 head tail head' tail'
+      simp only [Expr.eval] at h'
+      rcases mul_eq_zero.mp h' with he1 | he2
+      · have hh := ih1 x _ h1 he1
+        subst roots
+        exact List.mem_append_left _ hh
+      · have hh := ih2 x _ h2 he2
+        subst roots
+        exact List.mem_append_right _ hh
+
+theorem ruleKnownRootsSound {pc : pConfig}
+    (ρ : Nat → ZMod pc.p)
+    (g1 g2 c : Cstr pc)
+    (h1 : g1.holds ρ) (h2 : g2.holds ρ)
+    (h : ruleKnownRoots g1 g2 c = true) :
+    c.holds ρ := by
+  unfold ruleKnownRoots at h
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  simp only [Bool.and_eq_true, decide_eq_true_eq, and_assoc] at h
+  rcases h with ⟨rfl, rfl, rfl, rfl⟩
+  rename_i g1 g2 c e f x' x v vs heq
+  have hEval := getRootsSound ρ f _ (v :: vs) heq --Con esto lo demás es automático
+  simp only [Cstr.holds, Expr.evalInt, Expr.eval] at h1 h2 ⊢
+  apply add_neg_eq_zero.mp at h2
+  rw[h2] at h1
+  have h1' := hEval h1
+  have hm : toSigned (ρ x) ∈
+    toSigned v :: List.map toSigned vs := by
+    simpa only [List.map_cons] using
+    (List.mem_map.mpr ⟨ρ x, h1', rfl⟩ :
+      toSigned (ρ x) ∈ List.map toSigned (v :: vs))
+  exact ⟨List.min_le_of_mem hm, List.le_max_of_mem hm⟩
+
+def ruleMult {pc : pConfig} (g1 g2 c : Cstr pc) : Bool :=
+  match g1, g2, c with
+  | .range e1 l1 u1, .range e2 l2 u2,
+    .range (.mul e1' e2') l u =>
+    let a := l1 * l2
+    let b := l1 * u2
+    let c := u1 * l2
+    let d := u1 * u2
+    e1 = e1' && e2 = e2' &&
+    l = min (min a b) (min c d) &&
+    u = max (max a b) (max c d)
+  | _, _, _ => false
+
+theorem mul_bounds
+    {x y l1 u1 l2 u2 : ℤ}
+    (h1 : l1 ≤ x ∧ x ≤ u1)
+    (h2 : l2 ≤ y ∧ y ≤ u2) :
+    min (min (l1 * l2) (l1 * u2))
+        (min (u1 * l2) (u1 * u2)) ≤ x * y ∧
+    x * y ≤
+        max (max (l1 * l2) (l1 * u2))
+            (max (u1 * l2) (u1 * u2)) := by
+  rcases h1 with ⟨hxl, hxu⟩
+  rcases h2 with ⟨hyl, hyu⟩
+  simp only [min_le_iff, le_max_iff]
+  constructor
+  · by_cases hx : 0 ≤ x
+    · by_cases hl : 0 ≤ l2
+      · exact Or.inl (Or.inl (le_trans
+          (mul_le_mul_of_nonneg_right hxl hl)
+          (mul_le_mul_of_nonneg_left hyl hx)))
+      · exact Or.inr (Or.inl (le_trans
+          (mul_le_mul_of_nonpos_right hxu (by omega))
+          (mul_le_mul_of_nonneg_left hyl hx)))
+    · by_cases hu : 0 ≤ u2
+      · exact Or.inl (Or.inr (le_trans
+          (mul_le_mul_of_nonneg_right hxl hu)
+          (mul_le_mul_of_nonpos_left hyu (by omega))))
+      · exact Or.inr (Or.inr (le_trans
+          (mul_le_mul_of_nonpos_right hxu (by omega))
+          (mul_le_mul_of_nonpos_left hyu (by omega))))
+  · by_cases hx : 0 ≤ x
+    · by_cases hu : 0 ≤ u2
+      · exact Or.inr (Or.inr (le_trans
+          (mul_le_mul_of_nonneg_left hyu hx)
+          (mul_le_mul_of_nonneg_right hxu hu)))
+      · exact Or.inl (Or.inr (le_trans
+          (mul_le_mul_of_nonneg_left hyu hx)
+          (mul_le_mul_of_nonpos_right hxl (by omega))))
+    · by_cases hl : 0 ≤ l2
+      · exact Or.inr (Or.inl (le_trans
+          (mul_le_mul_of_nonpos_left hyl (by omega))
+          (mul_le_mul_of_nonneg_right hxu hl)))
+      · exact Or.inl (Or.inl (le_trans
+          (mul_le_mul_of_nonpos_left hyl (by omega))
+          (mul_le_mul_of_nonpos_right hxl (by omega))))
+
+theorem ruleMultSound {pc : pConfig}
+    (ρ : Nat → ZMod pc.p)
+    (g1 g2 c : Cstr pc)
+    (h1 : g1.holds ρ) (h2 : g2.holds ρ)
+    (h : ruleMult g1 g2 c = true) :
+    c.holds ρ := by
+  unfold ruleMult at h
+  split at h <;> try contradiction
+  simp only [Bool.and_eq_true, decide_eq_true_eq, and_assoc] at h
+  rcases h with ⟨rfl, rfl, rfl, rfl⟩
+  simp only [Cstr.holds, Expr.evalInt] at h1 h2 ⊢
+  exact mul_bounds h1 h2
+
+def ruleSum {pc : pConfig} (g1 g2 c : Cstr pc) : Bool :=
+  match g1, g2, c with
+  | .range e1 l1 u1, .range e2 l2 u2,
+    .range (.add e1' e2') l u =>
+    e1 = e1' && e2 = e2' &&
+    l = l1 + l2 &&
+    u = u1 + u2
+  | _, _, _ => false
+
+theorem ruleSumSound {pc : pConfig}
+    (ρ : Nat → ZMod pc.p)
+    (g1 g2 c : Cstr pc)
+    (h1 : g1.holds ρ) (h2 : g2.holds ρ)
+    (h : ruleSum g1 g2 c = true) :
+    c.holds ρ := by
+  unfold ruleSum at h
+  split at h <;> try contradiction
+  simp only [Bool.and_eq_true, decide_eq_true_eq, and_assoc] at h
+  rcases h with ⟨rfl, rfl, rfl, rfl⟩
+  simp only [Cstr.holds, Expr.evalInt] at h1 h2 ⊢
+  exact ⟨add_le_add h1.1 h2.1, add_le_add h1.2 h2.2⟩
+
+def ruleUpdateSignalBounds {pc : pConfig}
+    (g1 g2 c : Cstr pc) : Bool :=
+  match g1, g2, c with
+  | .eqz (.add (.var x) (.neg e)),
+    .range e' l u,
+    .range (.var y) l' u' =>
+    x = y && e = e' &&
+    l = l' && u = u' &&
+    (pc.midpoint : Int) - (pc.p : Int) ≤ l &&
+    u ≤ (pc.midpoint : Int) - 1
+  | _, _, _ => false
+
+theorem evalIntToEval {pc : pConfig}
+    (ρ : ℕ → ZMod pc.p) (e : Expr pc) (l u : ℤ)
+    (h : l ≤ Expr.evalInt ρ e ∧ Expr.evalInt ρ e ≤ u)
+    (hl : (pc.midpoint : ℤ) - (pc.p : ℤ) ≤ l)
+    (hu : u ≤ (pc.midpoint : ℤ) - 1) :
+    l ≤ toSigned (Expr.eval ρ e) ∧
+        toSigned (Expr.eval ρ e) ≤ u := by
+    have hl' : (pc.midpoint : ℤ) - (pc.p : ℤ) ≤ Expr.evalInt ρ e :=
+      le_trans hl h.1
+    have hu' : Expr.evalInt ρ e ≤ (pc.midpoint : ℤ) - 1 :=
+      le_trans h.2 hu
+    have hcast : (Expr.evalInt ρ e : ZMod pc.p) = Expr.eval ρ e := by
+      clear hl' hu' h
+      induction e with
+      | var n =>
+        simp only [Expr.evalInt, Expr.eval]
+        unfold toSigned
+        split
+        · simp only [ZMod.natCast_val,
+        ZMod.intCast_cast, ZMod.cast_id', id_eq]
+        · simp only [ZMod.natCast_val, Int.cast_sub,
+          ZMod.intCast_cast, ZMod.cast_id',
+          id_eq, Int.cast_natCast, CharP.cast_eq_zero, sub_zero]
+      | const c =>
+        simp only [Expr.evalInt, Expr.eval]
+        unfold toSigned
+        split
+        · simp only [ZMod.natCast_val,
+        ZMod.intCast_cast, ZMod.cast_id', id_eq]
+        · simp only [ZMod.natCast_val, Int.cast_sub,
+          ZMod.intCast_cast, ZMod.cast_id',
+          id_eq, Int.cast_natCast, CharP.cast_eq_zero, sub_zero]
+      | add e1 e2 ih1 ih2 =>
+        simp only [Expr.evalInt, Expr.eval, Int.cast_add]
+        rw [ih1, ih2]
+      | neg e ih =>
+        simp only [Expr.eval, Expr.evalInt, Int.cast_neg]
+        rw [ih]
+      | mul e1 e2 ih1 ih2 =>
+        simp only [Expr.evalInt, Expr.eval, Int.cast_mul]
+        rw [ih1, ih2]
+    have hm : pc.midpoint ≤ pc.p := by
+      rw[pc.midpoint_ok]
+      omega
+    have hv : ((Expr.eval ρ e).val : ℤ) =
+        Expr.evalInt ρ e % (pc.p : ℤ) := by
+      rw [← hcast, ZMod.val_intCast]
+    have heq : toSigned (Expr.eval ρ e) =
+        Expr.evalInt ρ e := by
+      unfold toSigned
+      by_cases hn : 0 ≤ Expr.evalInt ρ e
+      · have hmod : Expr.evalInt ρ e % (pc.p : ℤ) =
+            Expr.evalInt ρ e := by
+          apply Int.emod_eq_of_lt hn
+          omega
+        rw [hmod] at hv
+        split <;> omega
+      · have hmod : Expr.evalInt ρ e % (pc.p : ℤ) =
+            Expr.evalInt ρ e + (pc.p : ℤ) := by
+          rw [Int.emod_eq_add_self_emod]
+          apply Int.emod_eq_of_lt <;> omega
+        rw [hmod] at hv
+        split <;> omega
+    rw [heq]
+    exact h
+
+theorem ruleUpdateSignalBoundsSound {pc : pConfig}
+    (ρ : Nat → ZMod pc.p)
+    (g1 g2 c : Cstr pc)
+    (h1 : g1.holds ρ) (h2 : g2.holds ρ)
+    (h : ruleUpdateSignalBounds g1 g2 c = true) :
+    c.holds ρ := by
+  unfold ruleUpdateSignalBounds at h
+  split at h <;> try contradiction
+  simp only [Bool.and_eq_true, decide_eq_true_eq, and_assoc] at h
+  rcases h with ⟨rfl, rfl, rfl, rfl, h', h''⟩
+  simp only [Cstr.holds, Expr.evalInt, Expr.eval] at h1 h2 ⊢
+  apply add_neg_eq_zero.mp at h1
+  have h' := evalIntToEval ρ _ _ _ h2 h' h''
+  rw [h1]
+  exact h'
