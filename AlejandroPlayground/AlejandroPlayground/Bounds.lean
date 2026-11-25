@@ -1,7 +1,8 @@
 import AlejandroPlayground.Printing
 import AlejandroPlayground.Semantics
 import Mathlib.Algebra.Field.ZMod
-
+import Init.Grind.Ring.CommSolver
+import Lean.Data.RArray
 /-Bounds rules-/
 
 def ruleBinary {pc : pConfig} (g c : Clause pc) : Bool :=
@@ -706,3 +707,168 @@ theorem ruleExpParametricSound {pc : pConfig}
     rw[h']
     have h'' := expBoundsSound l u (toSigned (ρ x)) k h1
     exact h''
+
+def buildFactorization {pc : pConfig}
+    (x : Nat) (roots : List (ZMod pc.p)) :
+    Option (Expr pc) :=
+  let factor (r : ZMod pc.p) : Expr pc :=
+    .add (.var x) (.neg (.const r))
+  match roots with
+  | [] => none
+  | r :: rs =>
+    some (rs.foldl (fun acc s => .mul acc (factor s)) (factor r))
+
+abbrev RingExpr := Lean.Grind.CommRing.Expr
+
+def Expr.toRingExpr {pc : pConfig} :
+    Expr pc → RingExpr
+  | .var x   => .var x
+  | .const c => .num (Int.ofNat c.val)
+  | .add e f => .add e.toRingExpr f.toRingExpr
+  | .neg e   => .neg e.toRingExpr
+  | .mul e f => .mul e.toRingExpr f.toRingExpr
+
+def checkPolynomialEq {pc : pConfig}
+    (e f : Expr pc) : Bool :=
+  e.toRingExpr.toPolyC pc.p ==
+  f.toRingExpr.toPolyC pc.p
+
+def getMonCoeff (m : Lean.Grind.CommRing.Mon) :
+    Lean.Grind.CommRing.Poly → Int
+  | .num k =>
+    if m == .unit then k else 0
+  | .add k m' rest =>
+    if m == m' then k else getMonCoeff m rest
+
+def getCoeff {pc : pConfig}
+    (e : Expr pc) (x n : Nat) : ZMod pc.p :=
+  let m : Lean.Grind.CommRing.Mon :=
+    if n = 0 then .unit
+    else .mult { x := x, k := n } .unit
+  let poly := e.toRingExpr.toPolyC pc.p
+  (getMonCoeff m poly : ZMod pc.p)
+
+def ruleKnownRootsWithList {pc : pConfig}
+    (g c : Cstr pc)
+    (roots : List (ZMod pc.p)) : Bool :=
+  match g, c with
+  | .eqz e, .range (.var x) _ _ =>
+    match buildFactorization x roots with
+    | some f =>
+      let a := getCoeff e x roots.length
+      a ≠ 0 &&
+      checkPolynomialEq e (.mul (.const a) f) &&
+      ruleKnownRoots g (Cstr.eq e f) c
+    | none => false
+  | _, _ => false
+
+-- Cota en el número de variables que aparecen en una expresión.
+-- Muy naive, máximo identificador + 1
+def Expr.varBound {pc : pConfig} : Expr pc → Nat
+  | .var x   => x + 1
+  | .const _ => 0
+  | .add e f => max e.varBound f.varBound
+  | .neg e   => e.varBound
+  | .mul e f => max e.varBound f.varBound
+
+theorem Expr.toRingExprSound {pc : pConfig}
+    (e : Expr pc)
+    (ρ : Nat → ZMod pc.p)
+    (ctx : Lean.Grind.CommRing.Context (ZMod pc.p))
+    (h : ∀ i : Nat, i < e.varBound → ctx.get i = ρ i) :
+    e.toRingExpr.denote ctx = e.eval ρ := by
+  induction e with
+  | var x =>
+    change ctx.get x = ρ x
+    apply h
+    simp [Expr.varBound]
+  | const c =>
+    change
+      (Lean.Grind.CommRing.denoteInt
+        (Int.ofNat c.val) : ZMod pc.p) = c
+    rw [Lean.Grind.CommRing.denoteInt_eq]
+    simp only [Int.ofNat_eq_natCast, ZMod.natCast_val,
+    ZMod.intCast_cast, ZMod.cast_id', id_eq]
+  | mul a b iha ihb =>
+    simp only [Expr.varBound] at h
+    have ha := iha (fun i hi => h i (by omega))
+    have hb := ihb (fun i hi => h i (by omega))
+    change
+      a.toRingExpr.denote ctx * b.toRingExpr.denote ctx =
+      a.eval ρ * b.eval ρ
+    rw [ha, hb]
+  | neg a iha =>
+    have ha := iha (fun i hi => h i hi)
+    change
+      -(a.toRingExpr.denote ctx) = -(a.eval ρ)
+    rw [ha]
+  | add a b iha ihb =>
+    simp only [Expr.varBound] at h
+    have ha := iha (fun i hi => h i (by omega))
+    have hb := ihb (fun i hi => h i (by omega))
+    change
+      a.toRingExpr.denote ctx + b.toRingExpr.denote ctx =
+      a.eval ρ + b.eval ρ
+    rw [ha, hb]
+
+def buildContext {pc : pConfig}
+    (ρ : Nat → ZMod pc.p)
+    (n : Nat) (hn : 0 < n) :
+    Lean.Grind.CommRing.Context (ZMod pc.p) :=
+    --Un contexto es un RArray
+  Lean.RArray.ofFn (fun i : Fin n => ρ i.val) hn
+
+theorem buildContextSound {pc : pConfig}
+    (ρ : Nat → ZMod pc.p)
+    (n : Nat) (hn : 0 < n)
+    (i : Nat) (hi : i < n) :
+    (buildContext ρ n hn).get i = ρ i := by
+  exact Lean.RArray.get_ofFn
+    (fun j : Fin n => ρ j.val) hn ⟨i, hi⟩
+
+theorem checkPolynomialEqSound {pc : pConfig}
+    (ρ : Nat → ZMod pc.p)
+    (e f : Expr pc) (h : checkPolynomialEq e f = true) :
+    e.eval ρ = f.eval ρ := by
+  unfold checkPolynomialEq at h
+  let n := 1 + max e.varBound f.varBound
+  have hn : 0 < n := by omega
+  let ctx := buildContext ρ n hn
+  have h' := Expr.toRingExprSound e ρ ctx
+    (fun i hi => buildContextSound ρ n hn i (by dsimp [n]; omega))
+  have h'' := Expr.toRingExprSound f ρ ctx
+    (fun i hi => buildContextSound ρ n hn i (by dsimp [n]; omega))
+  rw[← h', ← h'']
+  exact Lean.Grind.CommRing.Expr.eq_of_toPolyC_eq
+      (c := pc.p) ctx e.toRingExpr f.toRingExpr h
+
+theorem ruleKnownRootsWithListSound {pc : pConfig}
+    (ρ : Nat → ZMod pc.p)
+    (g c : Cstr pc) (roots : List (ZMod pc.p))
+    (h1 : g.holds ρ)
+    (h2 : ruleKnownRootsWithList g c roots = true) :
+    c.holds ρ := by
+  unfold ruleKnownRootsWithList at h2
+  split at h2 <;> try contradiction
+  split at h2 <;> try contradiction
+  simp only [Bool.and_eq_true] at h2
+  rcases h2 with ⟨h2', h2''⟩
+  simp only [ne_eq, decide_not,
+  Bool.not_eq_eq_eq_not, Bool.not_true, decide_eq_false_iff_not] at h2'
+  rcases h2' with ⟨ h21, h22⟩
+  rename_i g c e x' a a' x f heq
+  have hEq := checkPolynomialEqSound ρ e
+    (.mul (.const (getCoeff e x' roots.length)) f) h22
+  simp only [Expr.eval] at hEq
+  have he : e.eval ρ = 0 := h1
+  have hMul : getCoeff e x' roots.length * f.eval ρ = 0 := by
+    rw [← hEq]
+    exact he
+  have hf : f.eval ρ = 0 :=
+    (mul_eq_zero.mp hMul).resolve_left h21
+  have haux : Cstr.holds ρ (Cstr.eq e f) := by
+    simp only [Cstr.holds, Expr.eval]
+    apply add_neg_eq_zero.mpr
+    rw [he, hf]
+  exact ruleKnownRootsSound ρ (.eqz e) (Cstr.eq e f)
+    (.range (.var x') a a') h1 haux h2''
