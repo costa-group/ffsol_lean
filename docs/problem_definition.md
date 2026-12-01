@@ -44,9 +44,11 @@ Some syntactic variants are supported through syntactic sugar. For example, x0 =
 
 ## Eq zero (R1)
 
+```
   e1*e2=0
   ----------------
   e1=0 \/ e2=0
+```
 
 ### Example
 
@@ -57,7 +59,8 @@ Context:
 We expect to receive explicit e1 and e2, i.e., not x0³ - 1 = 0.
 However, if needed we can consider some kind of rewriting so that if we 
 have in the context x0³-1 = 0 then we would infer (x0² + x + 1)*(x0 - 1) = 0
-if you provide us with the information that x0³-1 = (x0² + x + 1)*(x0 - 1).
+if you provide us with the information you are using `(x0² + x + 1)*(x0 - 1) = 0` as 
+an equivalent form of fact `i` in the context.
 
 Explanation:
 
@@ -69,9 +72,11 @@ Inferred fact:
 
 ## Distrib (R2)
 
+```
   a*b+a*c=0
   ----------------
   a*(b+c)=0
+```
 
 ### Example
 
@@ -89,9 +94,11 @@ Inferred fact:
 
 ## Distrib Eq zero (R3)
 
+```
   a*b+a*c=0
   ----------------
   a=0 \/ b+c=0
+```
 
 ### Example
 
@@ -109,13 +116,17 @@ Inferred fact:
 
 ## Lightweight conflict (R4)
 
+```
   x=a    x=b
   -------------  (a <> b)
       false
+```
 
+```
   x=a    x<>a
   ------------
       false
+```
 
 ### Example
 
@@ -134,9 +145,11 @@ Inferred fact:
 
 ## Domain propagation (R5) -- parametrized by b
 
+```
      x=a
   -----------  (a <> b)
      x<>b
+```
 
 ### Example
 
@@ -154,9 +167,11 @@ Inferred fact:
 
 ## Monomial zero (R6)
 
+```
   v=m    x=0
   --------------  (m is a monomial containing x)
       v=0
+```
 
 ### Example
 
@@ -175,9 +190,11 @@ Inferred fact:
 
 ## Monomial value (R7)
 
+```
   v=m    x1=a1 ... xn=an
   ----------------------  (m is a monomial over x1,...,xn)
       v=m(a1,...,an)
+```
 
 ### Example
 
@@ -200,10 +217,12 @@ Inferred fact:
 
 ## Equivalence (R8)
 
+```
   x1=x1' ... xn=xn'
   y=f(x1,...,xn)    y'=f(x1',...,xn')
   -----------------------------------
                  y=y'
+```
 
 ### Example
 
@@ -225,9 +244,11 @@ Inferred fact:
 
 ## Binary (R9)
 
+```
      x*x-x=0
   -------------
      0<=x<=1
+```
 
 ### Example
 
@@ -244,10 +265,11 @@ Inferred fact:
     1: 0 <= x0 <= 1
 
 ## Constant (R10)
-
+```
        x-v=0
   ----------------
   signed(v)<=signed(x)<=signed(v)
+```
 
 ### Example
 
@@ -269,9 +291,11 @@ Inferred fact:
 
 ai, bi and x are signed
 
+```
   a1<=x<=a2    b1<=x<=b2
   -----------------------
   max(a1,b1)<=x<=min(a2,b2)
+```
 
 ### Example
 
@@ -293,26 +317,35 @@ Inferred fact:
 ## Exp (R12) -- parametrized by k
 
 This rule is parametrized by k
-
+```
        l<=x<=u
   ------------------  (k=0)
        1<=x^k<=1
+```
 
+```
        l<=x<=u
   ------------------  (k odd)
      l^k<=x^k<=u^k
+```
 
+```
        l<=x<=u
   ------------------  (k even, u<0)
      u^k<=x^k<=l^k
+```
 
+```
        l<=x<=u
   --------------------------------  (k even, l<0<=u)
      0<=x^k<=max(l^k,u^k)
+```
 
+```
        l<=x<=u
   ------------------  (k even, 0<=l)
      l^k<=x^k<=u^k
+```
 
 ### Example
 
@@ -332,9 +365,11 @@ Inferred fact:
 
 ## Mult (R13)
 
+```
   l1<=E1<=u1    l2<=E2<=u2
   -----------------------
       l<=E1*E2<=u
+```
 
   where:
     l = min{l1*l2, l1*u2, u1*l2, u1*u2}
@@ -359,9 +394,11 @@ Inferred fact:
 
 ## Sum (R14)
 
+```
   l1<=E1<=u1    l2<=E2<=u2
   -----------------------
    l1+l2<=E1+E2<=u1+u2
+```
 
 ### Example
 
@@ -382,9 +419,11 @@ Inferred fact:
 
 ## Known roots (R15) parametrized by roots
 
+```
             P(x)=0 
   -------------------------------- v1,...,vn
             l<=x<=u
+```
 
   where:
     l = min{signed(v1), ..., signed(vn)}
@@ -411,9 +450,11 @@ Inferred fact:
 
 ## Update signal bounds (R16)
 
+```
   x-E=0    l<=E<=u
   ----------------  (midpoint-p <= l, u <= midpoint-1)
       l<=x<=u   
+```
 
 ### Example
 
