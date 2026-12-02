@@ -21,7 +21,7 @@ context ::= "context" { assumption ";" }
 assumption ::= atom | atom "or" assumption
 
 integer ::= ["-"] natural
-atom ::= expr "=" expr | expr "!=" expr | integer "<=" expr "<=" integer  
+atom ::= expr "=" expr | expr "!=" expr | "range" "(" expr ";" integer ";" integer ")"
 
 expr   ::= term { ("+" | "-") term }
 term ::= factor { "*" factor }

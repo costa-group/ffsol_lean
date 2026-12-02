@@ -61,3 +61,8 @@ abbrev Ctx (pc : pConfig) := List (Clause pc)
 States that every clause in `Γ` holds under `ρ`. The empty context holds under every valuation.
 -/
 def Ctx.holds {pc : pConfig} (ρ : Nat → ZMod pc.p) (Γ : Ctx pc) : Prop := ∀ c ∈ Γ, c.holds ρ
+
+def Expr.powToMul {pc : pConfig} : Expr pc → Nat → Expr pc
+  | _, 0 => Expr.const 1
+  | e, 1 => e
+  | e, n + 2 => Expr.mul e (powToMul e (n + 1))
