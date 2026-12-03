@@ -1,0 +1,10 @@
+prime 23
+
+context
+    x0*x0-x0 = 0;
+
+explanations
+    R9 () (0);
+
+conclusion
+    range(x0; 0; 1)

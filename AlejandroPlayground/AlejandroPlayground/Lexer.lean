@@ -222,31 +222,6 @@ def TokenInfo.toString (info : TokenInfo) : String :=
 instance : ToString TokenInfo where
   toString := TokenInfo.toString
 
-/-- Advances within the current buffer while the predicate holds. -/
-private partial def Lexer.scanBuffer (st : Lexer)
-    (pred : Char → Bool) : Lexer :=
-  let bufSize := st.buffer.utf8ByteSize
-
-  let rec loop (p l c : Nat) : Nat × Nat × Nat :=
-    if p < bufSize then
-      let char := String.Pos.Raw.get st.buffer (String.Pos.Raw.mk p)
-      if pred char then
-        let ⟨nextP⟩ :=
-          String.Pos.Raw.next st.buffer (String.Pos.Raw.mk p)
-        let (newRow, newCol) :=
-          if char == '\n' then (l + 1, 1)
-          else (l, c + 1)
-        loop nextP newRow newCol
-      else
-        (p, l, c)
-    else
-      (p, l, c)
-
-  let (endPos, finalRow, finalCol) :=
-    loop st.pos st.row st.col
-
-  { st with pos := endPos, row := finalRow, col := finalCol }
-
 /-- Skip whitespace characters -/
 partial def Lexer.skipWhitespace (st : Lexer) : IO Lexer := do
   let (hasData, st) ← st.ensureData -- ensure we have data to read

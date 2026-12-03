@@ -1,0 +1,14 @@
+prime 23
+
+context
+    x0 = 2;
+    x1 = x0^2+x0;
+
+explanations
+    R10 () (0);
+    R12 (2) (2);
+    R14 () (3 2);
+    R16 () (1 4);
+
+conclusion
+    range(x1; 6; 7)

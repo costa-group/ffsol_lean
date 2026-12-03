@@ -2,6 +2,7 @@ import AlejandroPlayground.Lexer
 import AlejandroPlayground.Syntax
 import AlejandroPlayground.Semantics
 import AlejandroPlayground.Program
+import AlejandroPlayground.Primes
 
 /- Parser state, which include a Lexer and a lookahead tokens buffer -/
 structure ParserState where
@@ -54,16 +55,19 @@ def expectToken (expected : Token) : ParserM Unit := do
   if tk.token != expected then
     throw (IO.userError s!"Expected {expected}, got {tk}")
 
+def parseNatural : ParserM Nat := do
+  let tk ← advance
+  match tk.token with
+  | .natural n => return n
+  | _ => throw (IO.userError s!"Expected a natural number, got {tk}")
+
 def parsePrime : ParserM pConfig := do
   expectToken .prime
   let p ← parseNatural
-
   if let some cfg := knownPrime p then
     return cfg
-
   if p > 10000000 then -- Provisionally limit to avoid long primality checks
     throw (IO.userError s!"Unsupported prime: {p}")
-
   if hp : p.Prime then
     return { p := p, p_prime := hp }
   else
@@ -82,12 +86,6 @@ def parseInteger : ParserM Int := do
     match n.token with
     | Token.natural n => return Int.ofNat n
     | _ => throw (IO.userError s!"Expected a number, got {n.token}")
-
-def parseNatural : ParserM Nat := do
-  let tk ← advance
-  match tk.token with
-  | .natural n => return n
-  | _ => throw (IO.userError s!"Expected a natural number, got {tk}")
 
 mutual
 
