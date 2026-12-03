@@ -8,6 +8,7 @@ structure Lexer where
   pos    : Nat          -- We store position strictly as a Nat
   row    : Nat          -- For error reporting: current row number
   col    : Nat          -- For error reporting: current column number
+  pending : ByteArray := ByteArray.empty -- For handling multi-byte characters at the end of the buffer
 
 /- Create a Lexer from a file path -/
 def Lexer.fromFile (path : System.FilePath) : IO Lexer := do
@@ -17,23 +18,49 @@ def Lexer.fromFile (path : System.FilePath) : IO Lexer := do
     buffer := "",
     pos := 0,
     row := 1,
-    col := 0
+    col := 1
   }
 
+def Lexer.incrementalUTF8 (arr : ByteArray) : Option (String × ByteArray) := do
+  match String.fromUTF8? arr with
+  | some str => return (str, ByteArray.empty)
+  | none =>
+    for i in [1:4] do
+      if i ≤ arr.size then
+        let split := arr.size - i
+        let pfx := arr.extract 0 split
+        let sfx := arr.extract split arr.size
+        match String.fromUTF8? pfx with
+        | some str => return (str, sfx)
+        | none => continue
+    return ← none
+
 /- This function ensures that the lexer has data to read -/
-def Lexer.ensureData (st : Lexer) : IO (Bool × Lexer) := do
+partial def Lexer.ensureData (st : Lexer) : IO (Bool × Lexer) := do
   if st.pos < st.buffer.utf8ByteSize then -- if we still have data in the buffer
     return (true, st)
   else  -- we don't have data, try to read more
     let moreBytes ← st.handle.read 4096 -- Read the next 4KB chunk
     if moreBytes.isEmpty then
-      return (false, st)
-    else -- convert bytes to string and update the buffer
-      match String.fromUTF8? moreBytes with
-      | some moreText =>
-          return (true, { st with buffer := moreText, pos := 0 })
-      | none =>
-        throw (.userError "Tried to read from handle containing non UTF-8 data.")
+      if st.pending.isEmpty then return (false, st) -- EOF reached and no pending bytes
+      else throw (.userError "Incomplete UTF-8 sequence at EOF.") -- We have pending bytes but no more data, this is an error
+
+    -- very silly to avoid concat
+    let moreBytes := if st.pending.isEmpty then moreBytes else st.pending ++ moreBytes
+
+    match incrementalUTF8 moreBytes with
+    | some (moreText, pending) =>
+      let st' := { st with
+        buffer := moreText
+        pos := 0
+        pending := pending
+      }
+      if moreText.isEmpty then
+        st'.ensureData
+      else
+        return (true, st')
+    | none =>
+      throw (.userError "Tried to read from handle containing non UTF-8 data.")
 
 /- Peek at the next character without consuming it, and update the
    lexer state if necessary (needed if we had to read more data
@@ -52,7 +79,7 @@ def Lexer.next (st : Lexer) : IO (Option Char × Lexer) := do
   if hasData then
     let c := String.Pos.Raw.get st.buffer ⟨st.pos⟩ -- Get the current character
     let ⟨newPosNat⟩ := String.Pos.Raw.next st.buffer ⟨st.pos⟩ -- Move to the next position
-    let (newRow, newCol) := if c == '\n' then (st.row + 1, 0) else (st.row, st.col + 1) -- Update row/col
+    let (newRow, newCol) := if c == '\n' then (st.row + 1, 1) else (st.row, st.col + 1) -- Update row/col
     return (some c, { st with
       pos := newPosNat,
       row := newRow,
@@ -62,44 +89,49 @@ def Lexer.next (st : Lexer) : IO (Option Char × Lexer) := do
     return (none, st)
 
 
-/- Scan characters while the predicate holds -/
-partial def Lexer.scanWhile (st : Lexer) (pred : Char → Bool) (acc : String := "") : IO (String × Lexer) := do
-  let (hasData, st) ← st.ensureData -- ensure we have data to read
-  if not hasData then return (acc, st) -- No more data, return what we have
-
+/-- Advances within the current buffer while the predicate holds. -/
+private partial def Lexer.scanBuffer (st : Lexer) (pred : Char → Bool) : Lexer :=
   let bufSize := st.buffer.utf8ByteSize
-  let startPos := st.pos
 
-  -- A loop that advances 'p' while the predicate holds, and updates 'l' and 'c' accordingly.
-  let rec loop (p : Nat) (l : Nat) (c : Nat) : Nat × Nat × Nat :=
+  let rec loop (p l c : Nat) : Nat × Nat × Nat :=
     if p < bufSize then
       let char := String.Pos.Raw.get st.buffer (String.Pos.Raw.mk p)
       if pred char then
-        let ⟨nextP⟩ := String.Pos.Raw.next st.buffer (String.Pos.Raw.mk p)
-        let (newRow, newCol) := -- update col/row
-          if char == '\n' then (l + 1, 0) else (l, c + 1)
-        loop nextP newRow newCol -- keep matching
+        let ⟨nextP⟩ :=
+          String.Pos.Raw.next st.buffer (String.Pos.Raw.mk p)
+        let (newRow, newCol) :=
+          if char == '\n' then (l + 1, 1)
+          else (l, c + 1)
+        loop nextP newRow newCol
       else
-        (p, l, c) -- Predicate failed, return current state
+        (p, l, c)
     else
-      (p, l, c) -- End of buffer, return current state
+      (p, l, c)
 
-  -- Run the loop
-  let (endPos, finalRow, finalCol) := loop startPos st.row st.col
+  let (endPos, finalRow, finalCol) :=
+    loop st.pos st.row st.col
 
-  -- Extract the string
-  let chunk := String.Pos.Raw.extract st.buffer (String.Pos.Raw.mk startPos) (String.Pos.Raw.mk endPos)
+  { st with pos := endPos, row := finalRow, col := finalCol }
 
-  -- Append to accumulator if we had one (e.g., from a previous buffer). This is important for tokens
-  -- that span across buffer boundaries, it should not happen often, so we do not append often.
-  let currentWord := if acc.isEmpty then chunk else acc ++ chunk
+partial def Lexer.scanWhile (st : Lexer)
+    (pred : Char → Bool) (acc : String := "") :
+    IO (String × Lexer) := do
 
-  -- Update state with the values we already calculated
-  let st' := { st with pos := endPos, row := finalRow, col := finalCol }
+  let (hasData, st) ← st.ensureData
+  if not hasData then
+    return (acc, st)
 
-  -- If the loop stopped because it has reached the end, we try call recursively
-  -- to read more data and continue scanning.
-  if endPos == bufSize then
+  let startPos := st.pos
+  let st' := st.scanBuffer pred
+
+  let chunk := String.Pos.Raw.extract
+    st.buffer
+    (String.Pos.Raw.mk startPos)
+    (String.Pos.Raw.mk st'.pos)
+
+  let currentWord := acc ++ chunk
+
+  if st'.pos == st'.buffer.utf8ByteSize then
     scanWhile st' pred currentWord
   else
     return (currentWord, st')
@@ -190,10 +222,45 @@ def TokenInfo.toString (info : TokenInfo) : String :=
 instance : ToString TokenInfo where
   toString := TokenInfo.toString
 
+/-- Advances within the current buffer while the predicate holds. -/
+private partial def Lexer.scanBuffer (st : Lexer)
+    (pred : Char → Bool) : Lexer :=
+  let bufSize := st.buffer.utf8ByteSize
+
+  let rec loop (p l c : Nat) : Nat × Nat × Nat :=
+    if p < bufSize then
+      let char := String.Pos.Raw.get st.buffer (String.Pos.Raw.mk p)
+      if pred char then
+        let ⟨nextP⟩ :=
+          String.Pos.Raw.next st.buffer (String.Pos.Raw.mk p)
+        let (newRow, newCol) :=
+          if char == '\n' then (l + 1, 1)
+          else (l, c + 1)
+        loop nextP newRow newCol
+      else
+        (p, l, c)
+    else
+      (p, l, c)
+
+  let (endPos, finalRow, finalCol) :=
+    loop st.pos st.row st.col
+
+  { st with pos := endPos, row := finalRow, col := finalCol }
+
 /-- Skip whitespace characters -/
-def Lexer.skipWhitespace (st : Lexer) : IO Lexer := do
-  let (_, st) ← st.scanWhile Char.isWhitespace
-  return st
+partial def Lexer.skipWhitespace (st : Lexer) : IO Lexer := do
+  let (hasData, st) ← st.ensureData -- ensure we have data to read
+  if not hasData then return st -- No more data, return what we have
+
+  -- Update state with the values we already calculated
+  let st' := scanBuffer st Char.isWhitespace
+
+  -- If the loop stopped because it has reached the end, we try call recursively
+  -- to read more data and continue scanning.
+  if st'.pos == st'.buffer.utf8ByteSize then
+    skipWhitespace st'
+  else
+    return st'
 
 /- Main Tokenizer: Converts the char-stream into a token.
 

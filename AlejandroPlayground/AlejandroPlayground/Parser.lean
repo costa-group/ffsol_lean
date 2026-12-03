@@ -55,21 +55,19 @@ def expectToken (expected : Token) : ParserM Unit := do
     throw (IO.userError s!"Expected {expected}, got {tk}")
 
 def parsePrime : ParserM pConfig := do
-  let tk ← advance
-  match tk.token with
-  | Token.prime =>
-    let tk2 ← advance
-    match tk2.token with
-    | Token.natural p =>
-      if hp : p.Prime then
-        return {
-          p := p
-          p_prime := hp
-        }
-      else
-        throw (IO.userError s!"Expected a prime number, got {p}")
-    | _ => throw (IO.userError s!"Expected a number after 'prime', got {tk2.token}")
-  | _ => throw (IO.userError s!"Expected 'prime' keyword, got {tk.token}")
+  expectToken .prime
+  let p ← parseNatural
+
+  if let some cfg := knownPrime p then
+    return cfg
+
+  if p > 10000000 then -- Provisionally limit to avoid long primality checks
+    throw (IO.userError s!"Unsupported prime: {p}")
+
+  if hp : p.Prime then
+    return { p := p, p_prime := hp }
+  else
+    throw (IO.userError s!"{p} is not prime.")
 
 def parseInteger : ParserM Int := do
   let tk ← peekToken
